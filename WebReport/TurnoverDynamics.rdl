@@ -1,0 +1,1281 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<Report MustUnderstand="df" xmlns="http://schemas.microsoft.com/sqlserver/reporting/2016/01/reportdefinition" xmlns:rd="http://schemas.microsoft.com/SQLServer/reporting/reportdesigner" xmlns:df="http://schemas.microsoft.com/sqlserver/reporting/2016/01/reportdefinition/defaultfontfamily" xmlns:am="http://schemas.microsoft.com/sqlserver/reporting/authoringmetadata">
+  <rd:ReportUnitType>Mm</rd:ReportUnitType>
+  <rd:ReportID>9dbce4e3-ca89-4310-8558-54610d8b2a7c</rd:ReportID>
+  <am:AuthoringMetadata>
+    <am:CreatedBy>
+      <am:Name>MSRB</am:Name>
+      <am:Version>15.1.30001.02</am:Version>
+    </am:CreatedBy>
+    <am:UpdatedBy>
+      <am:Name>MSRB</am:Name>
+      <am:Version>15.1.30001.02</am:Version>
+    </am:UpdatedBy>
+    <am:LastModifiedTimestamp>2026-12-26T16:45:10.7667115Z</am:LastModifiedTimestamp>
+  </am:AuthoringMetadata>
+  <df:DefaultFontFamily>Segoe UI</df:DefaultFontFamily>
+  <AutoRefresh>0</AutoRefresh>
+  <DataSources>
+    <DataSource Name="HRManagementDB_Source">
+      <rd:SecurityType>Integrated</rd:SecurityType>
+      <ConnectionProperties>
+        <DataProvider>SQL</DataProvider>
+        <ConnectString>Data Source=DESKTOP-U64M9A6\SQL_2014;Initial Catalog=HRManagementDB</ConnectString>
+        <IntegratedSecurity>true</IntegratedSecurity>
+      </ConnectionProperties>
+      <rd:DataSourceID>b4b38b5c-7a91-4495-b180-4a6468aba084</rd:DataSourceID>
+    </DataSource>
+  </DataSources>
+  <DataSets>
+    <DataSet Name="ds_Turnover">
+      <Query>
+        <DataSourceName>HRManagementDB_Source</DataSourceName>
+        <QueryParameters>
+          <QueryParameter Name="@Группировка">
+            <Value>=Parameters!Группировка.Value</Value>
+          </QueryParameter>
+          <QueryParameter Name="@ДатаНачала">
+            <Value>=Parameters!ДатаНачала.Value</Value>
+          </QueryParameter>
+          <QueryParameter Name="@ДатаОкончания">
+            <Value>=Parameters!ДатаОкончания.Value</Value>
+          </QueryParameter>
+          <QueryParameter Name="@Разрез">
+            <Value>=Parameters!Разрез.Value</Value>
+          </QueryParameter>
+          <QueryParameter Name="@Подразделение">
+            <Value>=Parameters!Подразделение.Value</Value>
+          </QueryParameter>
+        </QueryParameters>
+        <CommandText>;WITH Периоды AS
+(
+    SELECT
+        CASE
+            WHEN @Группировка = N'Квартал'
+                THEN DATEADD(QUARTER, DATEDIFF(QUARTER, 0, @ДатаНачала), 0)
+            ELSE DATEADD(MONTH, DATEDIFF(MONTH, 0, @ДатаНачала), 0)
+        END AS НачалоПериода
+
+    UNION ALL
+
+    SELECT
+        CASE
+            WHEN @Группировка = N'Квартал'
+                THEN DATEADD(QUARTER, 1, НачалоПериода)
+            ELSE DATEADD(MONTH, 1, НачалоПериода)
+        END
+    FROM Периоды
+    WHERE
+        CASE
+            WHEN @Группировка = N'Квартал'
+                THEN DATEADD(QUARTER, 1, НачалоПериода)
+            ELSE DATEADD(MONTH, 1, НачалоПериода)
+        END &lt;= @ДатаОкончания
+),
+ПериодыОтчета AS
+(
+    SELECT
+        НачалоПериода,
+        CASE
+            WHEN DATEADD(DAY, -1,
+                CASE
+                    WHEN @Группировка = N'Квартал'
+                        THEN DATEADD(QUARTER, 1, НачалоПериода)
+                    ELSE DATEADD(MONTH, 1, НачалоПериода)
+                END
+            ) &gt; @ДатаОкончания
+                THEN @ДатаОкончания
+            ELSE DATEADD(DAY, -1,
+                CASE
+                    WHEN @Группировка = N'Квартал'
+                        THEN DATEADD(QUARTER, 1, НачалоПериода)
+                    ELSE DATEADD(MONTH, 1, НачалоПериода)
+                END
+            )
+        END AS КонецПериода,
+        CASE
+            WHEN НачалоПериода &lt; @ДатаНачала
+                THEN @ДатаНачала
+            ELSE НачалоПериода
+        END AS ФактическоеНачало
+    FROM Периоды
+),
+ПодразделенияОтчета AS
+(
+    SELECT
+        CAST(NULL AS INT) AS id_подразделения,
+        N'Вся организация' AS Подразделение
+    WHERE @Разрез = N'Организация'
+
+    UNION ALL
+
+    SELECT
+        D.id_подразделения,
+        D.наименование
+    FROM dbo.Подразделения D
+    WHERE @Разрез = N'Подразделение'
+      AND (@Подразделение = 0
+           OR D.id_подразделения = @Подразделение)
+)
+SELECT
+    P.НачалоПериода AS [Период],
+    P.КонецПериода AS [Конец периода],
+    D.Подразделение AS [Подразделение],
+
+    /* Принятые сотрудники */
+    (
+        SELECT COUNT(DISTINCT E.id_сотрудника)
+        FROM dbo.Кадровые_события K
+        INNER JOIN dbo.Виды_кадровых_событий V
+            ON V.id_вида_события = K.id_вида_события
+        INNER JOIN dbo.Сотрудники E
+            ON E.id_сотрудника = K.id_сотрудника
+        OUTER APPLY
+        (
+            SELECT TOP 1
+                SP.id_подразделения
+            FROM dbo.Назначения_сотрудников A
+            INNER JOIN dbo.Штатные_позиции SP
+                ON SP.id_штатной_позиции = A.id_штатной_позиции
+            WHERE A.id_сотрудника = E.id_сотрудника
+              AND A.основное_назначение = 1
+              AND A.дата_начала &lt;= K.дата_события
+              AND (A.дата_окончания IS NULL
+                   OR A.дата_окончания &gt;= K.дата_события)
+            ORDER BY A.дата_начала DESC
+        ) Назначение
+        WHERE V.наименование = N'Прием на работу'
+          AND K.дата_события &gt;= P.ФактическоеНачало
+          AND K.дата_события &lt;= P.КонецПериода
+          AND (
+                @Разрез = N'Организация'
+                OR Назначение.id_подразделения = D.id_подразделения
+              )
+    ) AS [Принято],
+
+    /* Уволенные сотрудники */
+    (
+        SELECT COUNT(DISTINCT E.id_сотрудника)
+        FROM dbo.Кадровые_события K
+        INNER JOIN dbo.Виды_кадровых_событий V
+            ON V.id_вида_события = K.id_вида_события
+        INNER JOIN dbo.Сотрудники E
+            ON E.id_сотрудника = K.id_сотрудника
+        OUTER APPLY
+        (
+            SELECT TOP 1
+                SP.id_подразделения
+            FROM dbo.Назначения_сотрудников A
+            INNER JOIN dbo.Штатные_позиции SP
+                ON SP.id_штатной_позиции = A.id_штатной_позиции
+            WHERE A.id_сотрудника = E.id_сотрудника
+              AND A.основное_назначение = 1
+              AND A.дата_начала &lt;= K.дата_события
+              AND (A.дата_окончания IS NULL
+                   OR A.дата_окончания &gt;= K.дата_события)
+            ORDER BY A.дата_начала DESC
+        ) Назначение
+        WHERE V.наименование = N'Увольнение'
+          AND K.дата_события &gt;= P.ФактическоеНачало
+          AND K.дата_события &lt;= P.КонецПериода
+          AND (
+                @Разрез = N'Организация'
+                OR Назначение.id_подразделения = D.id_подразделения
+              )
+    ) AS [Уволено],
+
+    /* Численность на начало периода */
+    (
+        SELECT COUNT(DISTINCT E.id_сотрудника)
+        FROM dbo.Сотрудники E
+        OUTER APPLY
+        (
+            SELECT TOP 1
+                SP.id_подразделения
+            FROM dbo.Назначения_сотрудников A
+            INNER JOIN dbo.Штатные_позиции SP
+                ON SP.id_штатной_позиции = A.id_штатной_позиции
+            WHERE A.id_сотрудника = E.id_сотрудника
+              AND A.основное_назначение = 1
+              AND A.дата_начала &lt; P.ФактическоеНачало
+              AND (A.дата_окончания IS NULL
+                   OR A.дата_окончания &gt;= DATEADD(DAY, -1, P.ФактическоеНачало))
+            ORDER BY A.дата_начала DESC
+        ) Назначение
+        WHERE E.дата_приёма &lt; P.ФактическоеНачало
+          AND (E.дата_увольнения IS NULL
+               OR E.дата_увольнения &gt;= DATEADD(DAY, -1, P.ФактическоеНачало))
+          AND (
+                @Разрез = N'Организация'
+                OR Назначение.id_подразделения = D.id_подразделения
+              )
+    ) AS [Численность на начало],
+
+    /* Численность на конец периода */
+    (
+        SELECT COUNT(DISTINCT E.id_сотрудника)
+        FROM dbo.Сотрудники E
+        OUTER APPLY
+        (
+            SELECT TOP 1
+                SP.id_подразделения
+            FROM dbo.Назначения_сотрудников A
+            INNER JOIN dbo.Штатные_позиции SP
+                ON SP.id_штатной_позиции = A.id_штатной_позиции
+            WHERE A.id_сотрудника = E.id_сотрудника
+              AND A.основное_назначение = 1
+              AND A.дата_начала &lt;= P.КонецПериода
+              AND (A.дата_окончания IS NULL
+                   OR A.дата_окончания &gt;= P.КонецПериода)
+            ORDER BY A.дата_начала DESC
+        ) Назначение
+        WHERE E.дата_приёма &lt;= P.КонецПериода
+          AND (E.дата_увольнения IS NULL
+               OR E.дата_увольнения &gt;= P.КонецПериода)
+          AND (
+                @Разрез = N'Организация'
+                OR Назначение.id_подразделения = D.id_подразделения
+              )
+    ) AS [Численность на конец]
+
+INTO #Результат
+FROM ПериодыОтчета P
+CROSS JOIN ПодразделенияОтчета D
+OPTION (MAXRECURSION 0);
+
+SELECT
+    [Период],
+    [Конец периода],
+    [Подразделение],
+    [Принято],
+    [Уволено],
+    [Численность на начало],
+    [Численность на конец],
+
+    CAST(
+        ([Численность на начало] + [Численность на конец]) / 2.0
+        AS DECIMAL(10,2)
+    ) AS [Средняя численность],
+
+    CAST(
+        CASE
+            WHEN ([Численность на начало] + [Численность на конец]) = 0
+                THEN 0
+            ELSE
+                ([Принято] + [Уволено]) * 200.0 /
+                ([Численность на начало] + [Численность на конец])
+        END
+        AS DECIMAL(10,2)
+    ) AS [Коэффициент оборота процентов]
+
+FROM #Результат
+ORDER BY [Период], [Подразделение];
+
+DROP TABLE #Результат;</CommandText>
+        <Timeout>10</Timeout>
+      </Query>
+      <Fields>
+        <Field Name="Период">
+          <rd:TypeName>System.DateTime</rd:TypeName>
+          <DataField>Период</DataField>
+        </Field>
+        <Field Name="Конец_периода">
+          <rd:TypeName>System.DateTime</rd:TypeName>
+          <DataField>Конец периода</DataField>
+        </Field>
+        <Field Name="Подразделение">
+          <rd:TypeName>System.String</rd:TypeName>
+          <DataField>Подразделение</DataField>
+        </Field>
+        <Field Name="Принято">
+          <rd:TypeName>System.Int32</rd:TypeName>
+          <DataField>Принято</DataField>
+        </Field>
+        <Field Name="Уволено">
+          <rd:TypeName>System.Int32</rd:TypeName>
+          <DataField>Уволено</DataField>
+        </Field>
+        <Field Name="Численность_на_начало">
+          <rd:TypeName>System.Int32</rd:TypeName>
+          <DataField>Численность на начало</DataField>
+        </Field>
+        <Field Name="Численность_на_конец">
+          <rd:TypeName>System.Int32</rd:TypeName>
+          <DataField>Численность на конец</DataField>
+        </Field>
+        <Field Name="Средняя_численность">
+          <rd:TypeName>System.Decimal</rd:TypeName>
+          <DataField>Средняя численность</DataField>
+        </Field>
+        <Field Name="Коэффициент_оборота_процентов">
+          <rd:TypeName>System.Decimal</rd:TypeName>
+          <DataField>Коэффициент оборота процентов</DataField>
+        </Field>
+      </Fields>
+    </DataSet>
+  </DataSets>
+  <ReportSections>
+    <ReportSection>
+      <Body>
+        <ReportItems>
+          <Chart Name="Chart3">
+            <ChartCategoryHierarchy>
+              <ChartMembers>
+                <ChartMember>
+                  <Group Name="Chart3_CategoryGroup">
+                    <GroupExpressions>
+                      <GroupExpression>=Fields!Период.Value</GroupExpression>
+                    </GroupExpressions>
+                  </Group>
+                  <SortExpressions>
+                    <SortExpression>
+                      <Value>=Fields!Период.Value</Value>
+                    </SortExpression>
+                  </SortExpressions>
+                  <Label>=Fields!Период.Value</Label>
+                </ChartMember>
+              </ChartMembers>
+            </ChartCategoryHierarchy>
+            <ChartSeriesHierarchy>
+              <ChartMembers>
+                <ChartMember>
+                  <Label>Принято</Label>
+                </ChartMember>
+                <ChartMember>
+                  <Label>Уволено</Label>
+                </ChartMember>
+              </ChartMembers>
+            </ChartSeriesHierarchy>
+            <ChartData>
+              <ChartSeriesCollection>
+                <ChartSeries Name="Принято">
+                  <ChartDataPoints>
+                    <ChartDataPoint>
+                      <ChartDataPointValues>
+                        <Y>=Sum(Fields!Принято.Value)</Y>
+                      </ChartDataPointValues>
+                      <ChartDataLabel>
+                        <Style />
+                      </ChartDataLabel>
+                      <Style />
+                      <ChartMarker>
+                        <Style />
+                      </ChartMarker>
+                      <DataElementOutput>Output</DataElementOutput>
+                    </ChartDataPoint>
+                  </ChartDataPoints>
+                  <Style />
+                  <ChartEmptyPoints>
+                    <Style />
+                    <ChartMarker>
+                      <Style />
+                    </ChartMarker>
+                    <ChartDataLabel>
+                      <Style />
+                    </ChartDataLabel>
+                  </ChartEmptyPoints>
+                  <ValueAxisName>Primary</ValueAxisName>
+                  <CategoryAxisName>Primary</CategoryAxisName>
+                  <ChartSmartLabel>
+                    <CalloutLineColor>Black</CalloutLineColor>
+                    <MinMovingDistance>0pt</MinMovingDistance>
+                  </ChartSmartLabel>
+                </ChartSeries>
+                <ChartSeries Name="Уволено">
+                  <ChartDataPoints>
+                    <ChartDataPoint>
+                      <ChartDataPointValues>
+                        <Y>=Sum(Fields!Уволено.Value)</Y>
+                      </ChartDataPointValues>
+                      <ChartDataLabel>
+                        <Style />
+                      </ChartDataLabel>
+                      <Style />
+                      <ChartMarker>
+                        <Style />
+                      </ChartMarker>
+                      <DataElementOutput>Output</DataElementOutput>
+                    </ChartDataPoint>
+                  </ChartDataPoints>
+                  <Style />
+                  <ChartEmptyPoints>
+                    <Style />
+                    <ChartMarker>
+                      <Style />
+                    </ChartMarker>
+                    <ChartDataLabel>
+                      <Style />
+                    </ChartDataLabel>
+                  </ChartEmptyPoints>
+                  <ValueAxisName>Primary</ValueAxisName>
+                  <CategoryAxisName>Primary</CategoryAxisName>
+                  <ChartSmartLabel>
+                    <CalloutLineColor>Black</CalloutLineColor>
+                    <MinMovingDistance>0pt</MinMovingDistance>
+                  </ChartSmartLabel>
+                </ChartSeries>
+              </ChartSeriesCollection>
+            </ChartData>
+            <ChartAreas>
+              <ChartArea Name="Default">
+                <ChartCategoryAxes>
+                  <ChartAxis Name="Primary">
+                    <Style>
+                      <Border>
+                        <Color>Gainsboro</Color>
+                        <Style>None</Style>
+                      </Border>
+                      <FontSize>8pt</FontSize>
+                      <Color>#5c5c5c</Color>
+                    </Style>
+                    <ChartAxisTitle>
+                      <Caption />
+                      <Style>
+                        <FontSize>9pt</FontSize>
+                        <Color>#5c5c5c</Color>
+                      </Style>
+                    </ChartAxisTitle>
+                    <ChartMajorGridLines>
+                      <Enabled>False</Enabled>
+                      <Style>
+                        <Border>
+                          <Color>Gainsboro</Color>
+                        </Border>
+                      </Style>
+                    </ChartMajorGridLines>
+                    <ChartMinorGridLines>
+                      <Style>
+                        <Border>
+                          <Color>Gainsboro</Color>
+                          <Style>Dotted</Style>
+                        </Border>
+                      </Style>
+                    </ChartMinorGridLines>
+                    <ChartMajorTickMarks>
+                      <Style>
+                        <Border>
+                          <Color>Gainsboro</Color>
+                          <Style>None</Style>
+                        </Border>
+                      </Style>
+                    </ChartMajorTickMarks>
+                    <ChartMinorTickMarks>
+                      <Style>
+                        <Border>
+                          <Color>Gainsboro</Color>
+                        </Border>
+                      </Style>
+                      <Length>0.5</Length>
+                    </ChartMinorTickMarks>
+                    <CrossAt>NaN</CrossAt>
+                    <Minimum>NaN</Minimum>
+                    <Maximum>NaN</Maximum>
+                    <ChartAxisScaleBreak>
+                      <Style />
+                    </ChartAxisScaleBreak>
+                  </ChartAxis>
+                  <ChartAxis Name="Secondary">
+                    <Style>
+                      <Border>
+                        <Color>Gainsboro</Color>
+                        <Style>None</Style>
+                      </Border>
+                      <FontSize>8pt</FontSize>
+                      <Color>#5c5c5c</Color>
+                    </Style>
+                    <ChartAxisTitle>
+                      <Caption />
+                      <Style>
+                        <FontSize>9pt</FontSize>
+                        <Color>#5c5c5c</Color>
+                      </Style>
+                    </ChartAxisTitle>
+                    <ChartMajorGridLines>
+                      <Enabled>False</Enabled>
+                      <Style>
+                        <Border>
+                          <Color>Gainsboro</Color>
+                        </Border>
+                      </Style>
+                    </ChartMajorGridLines>
+                    <ChartMinorGridLines>
+                      <Style>
+                        <Border>
+                          <Color>Gainsboro</Color>
+                          <Style>Dotted</Style>
+                        </Border>
+                      </Style>
+                    </ChartMinorGridLines>
+                    <ChartMajorTickMarks>
+                      <Style>
+                        <Border>
+                          <Color>Gainsboro</Color>
+                          <Style>None</Style>
+                        </Border>
+                      </Style>
+                    </ChartMajorTickMarks>
+                    <ChartMinorTickMarks>
+                      <Style>
+                        <Border>
+                          <Color>Gainsboro</Color>
+                        </Border>
+                      </Style>
+                      <Length>0.5</Length>
+                    </ChartMinorTickMarks>
+                    <CrossAt>NaN</CrossAt>
+                    <Location>Opposite</Location>
+                    <Minimum>NaN</Minimum>
+                    <Maximum>NaN</Maximum>
+                    <ChartAxisScaleBreak>
+                      <Style />
+                    </ChartAxisScaleBreak>
+                  </ChartAxis>
+                </ChartCategoryAxes>
+                <ChartValueAxes>
+                  <ChartAxis Name="Primary">
+                    <Style>
+                      <Border>
+                        <Color>Gainsboro</Color>
+                        <Style>None</Style>
+                      </Border>
+                      <FontSize>8pt</FontSize>
+                      <Color>#5c5c5c</Color>
+                    </Style>
+                    <ChartAxisTitle>
+                      <Caption />
+                      <Style>
+                        <FontSize>9pt</FontSize>
+                        <Color>#5c5c5c</Color>
+                      </Style>
+                    </ChartAxisTitle>
+                    <ChartMajorGridLines>
+                      <Style>
+                        <Border>
+                          <Color>Gainsboro</Color>
+                        </Border>
+                      </Style>
+                    </ChartMajorGridLines>
+                    <ChartMinorGridLines>
+                      <Style>
+                        <Border>
+                          <Color>Gainsboro</Color>
+                          <Style>Dotted</Style>
+                        </Border>
+                      </Style>
+                    </ChartMinorGridLines>
+                    <ChartMajorTickMarks>
+                      <Style>
+                        <Border>
+                          <Color>Gainsboro</Color>
+                          <Style>None</Style>
+                        </Border>
+                      </Style>
+                    </ChartMajorTickMarks>
+                    <ChartMinorTickMarks>
+                      <Style>
+                        <Border>
+                          <Color>Gainsboro</Color>
+                        </Border>
+                      </Style>
+                      <Length>0.5</Length>
+                    </ChartMinorTickMarks>
+                    <CrossAt>NaN</CrossAt>
+                    <Minimum>NaN</Minimum>
+                    <Maximum>NaN</Maximum>
+                    <ChartAxisScaleBreak>
+                      <Style />
+                    </ChartAxisScaleBreak>
+                  </ChartAxis>
+                  <ChartAxis Name="Secondary">
+                    <Style>
+                      <Border>
+                        <Color>Gainsboro</Color>
+                        <Style>None</Style>
+                      </Border>
+                      <FontSize>8pt</FontSize>
+                      <Color>#5c5c5c</Color>
+                    </Style>
+                    <ChartAxisTitle>
+                      <Caption />
+                      <Style>
+                        <FontSize>9pt</FontSize>
+                        <Color>#5c5c5c</Color>
+                      </Style>
+                    </ChartAxisTitle>
+                    <ChartMajorGridLines>
+                      <Style>
+                        <Border>
+                          <Color>Gainsboro</Color>
+                        </Border>
+                      </Style>
+                    </ChartMajorGridLines>
+                    <ChartMinorGridLines>
+                      <Style>
+                        <Border>
+                          <Color>Gainsboro</Color>
+                          <Style>Dotted</Style>
+                        </Border>
+                      </Style>
+                    </ChartMinorGridLines>
+                    <ChartMajorTickMarks>
+                      <Style>
+                        <Border>
+                          <Color>Gainsboro</Color>
+                          <Style>None</Style>
+                        </Border>
+                      </Style>
+                    </ChartMajorTickMarks>
+                    <ChartMinorTickMarks>
+                      <Style>
+                        <Border>
+                          <Color>Gainsboro</Color>
+                        </Border>
+                      </Style>
+                      <Length>0.5</Length>
+                    </ChartMinorTickMarks>
+                    <CrossAt>NaN</CrossAt>
+                    <Location>Opposite</Location>
+                    <Minimum>NaN</Minimum>
+                    <Maximum>NaN</Maximum>
+                    <ChartAxisScaleBreak>
+                      <Style />
+                    </ChartAxisScaleBreak>
+                  </ChartAxis>
+                </ChartValueAxes>
+                <Style>
+                  <BackgroundColor>#00ffffff</BackgroundColor>
+                  <BackgroundGradientType>None</BackgroundGradientType>
+                </Style>
+              </ChartArea>
+            </ChartAreas>
+            <ChartLegends>
+              <ChartLegend Name="Default">
+                <Style>
+                  <BackgroundGradientType>None</BackgroundGradientType>
+                  <FontSize>8pt</FontSize>
+                </Style>
+                <Position>TopLeft</Position>
+                <ChartLegendTitle>
+                  <Caption />
+                  <Style>
+                    <FontSize>8pt</FontSize>
+                    <FontWeight>Bold</FontWeight>
+                    <TextAlign>Center</TextAlign>
+                  </Style>
+                </ChartLegendTitle>
+                <HeaderSeparatorColor>Black</HeaderSeparatorColor>
+                <ColumnSeparatorColor>Black</ColumnSeparatorColor>
+              </ChartLegend>
+            </ChartLegends>
+            <ChartTitles>
+              <ChartTitle Name="Default">
+                <Caption>Динамика кадрового оборота</Caption>
+                <Style>
+                  <BackgroundGradientType>None</BackgroundGradientType>
+                  <FontSize>14pt</FontSize>
+                  <FontWeight>Normal</FontWeight>
+                  <TextAlign>Left</TextAlign>
+                  <VerticalAlign>Top</VerticalAlign>
+                </Style>
+              </ChartTitle>
+            </ChartTitles>
+            <Palette>Pacific</Palette>
+            <ChartBorderSkin>
+              <Style>
+                <BackgroundColor>Gray</BackgroundColor>
+                <BackgroundGradientType>None</BackgroundGradientType>
+                <Color>White</Color>
+              </Style>
+            </ChartBorderSkin>
+            <ChartNoDataMessage Name="NoDataMessage">
+              <Caption>Данные недоступны</Caption>
+              <Style>
+                <BackgroundGradientType>None</BackgroundGradientType>
+                <FontWeight>Bold</FontWeight>
+                <TextAlign>General</TextAlign>
+                <VerticalAlign>Top</VerticalAlign>
+              </Style>
+            </ChartNoDataMessage>
+            <DataSetName>ds_Turnover</DataSetName>
+            <Top>9.525mm</Top>
+            <Left>7.747mm</Left>
+            <Height>57.99666mm</Height>
+            <Width>121.07333mm</Width>
+            <Style>
+              <Border>
+                <Color>LightGrey</Color>
+                <Style>None</Style>
+              </Border>
+              <BackgroundColor>White</BackgroundColor>
+              <BackgroundGradientType>None</BackgroundGradientType>
+            </Style>
+          </Chart>
+          <Textbox Name="Textbox1">
+            <rd:DefaultName>Textbox1</rd:DefaultName>
+            <CanGrow>true</CanGrow>
+            <KeepTogether>true</KeepTogether>
+            <Paragraphs>
+              <Paragraph>
+                <TextRuns>
+                  <TextRun>
+                    <Value>Коэффициент кадрового оборота:</Value>
+                    <Style>
+                      <FontStyle>Normal</FontStyle>
+                      <FontFamily>Courier New</FontFamily>
+                      <FontWeight>Normal</FontWeight>
+                      <TextDecoration>None</TextDecoration>
+                      <Color>#000000</Color>
+                    </Style>
+                  </TextRun>
+                  <TextRun>
+                    <Label>Коэффициент кадрового оборота</Label>
+                    <Value>=IIF(
+    Avg(Fields!Средняя_численность.Value, "ds_Turnover") = 0,
+    0,
+    (
+        Sum(Fields!Принято.Value, "ds_Turnover") +
+        Sum(Fields!Уволено.Value, "ds_Turnover")
+    ) /
+    Avg(Fields!Средняя_численность.Value, "ds_Turnover")
+)</Value>
+                    <Style>
+                      <FontStyle>Normal</FontStyle>
+                      <FontFamily>Courier New</FontFamily>
+                      <FontWeight>Normal</FontWeight>
+                      <Format>0.00%</Format>
+                      <TextDecoration>None</TextDecoration>
+                      <Color>#000000</Color>
+                    </Style>
+                  </TextRun>
+                  <TextRun>
+                    <Value xml:space="preserve"> </Value>
+                    <Style>
+                      <FontStyle>Normal</FontStyle>
+                      <FontFamily>Courier New</FontFamily>
+                      <FontWeight>Normal</FontWeight>
+                      <TextDecoration>None</TextDecoration>
+                      <Color>#000000</Color>
+                    </Style>
+                  </TextRun>
+                </TextRuns>
+                <Style />
+              </Paragraph>
+            </Paragraphs>
+            <Top>9.525mm</Top>
+            <Left>140.25033mm</Left>
+            <Height>8.255mm</Height>
+            <Width>65.82832mm</Width>
+            <ZIndex>1</ZIndex>
+            <Style>
+              <Border>
+                <Style>None</Style>
+              </Border>
+              <PaddingLeft>2pt</PaddingLeft>
+              <PaddingRight>2pt</PaddingRight>
+              <PaddingTop>2pt</PaddingTop>
+              <PaddingBottom>2pt</PaddingBottom>
+            </Style>
+          </Textbox>
+          <Tablix Name="Tablix2">
+            <TablixBody>
+              <TablixColumns>
+                <TablixColumn>
+                  <Width>40.42833mm</Width>
+                </TablixColumn>
+                <TablixColumn>
+                  <Width>45.93167mm</Width>
+                </TablixColumn>
+                <TablixColumn>
+                  <Width>46.35499mm</Width>
+                </TablixColumn>
+                <TablixColumn>
+                  <Width>42.14499mm</Width>
+                </TablixColumn>
+              </TablixColumns>
+              <TablixRows>
+                <TablixRow>
+                  <Height>13.86417mm</Height>
+                  <TablixCells>
+                    <TablixCell>
+                      <CellContents>
+                        <Textbox Name="Textbox8">
+                          <rd:DefaultName>Textbox8</rd:DefaultName>
+                          <CanGrow>true</CanGrow>
+                          <KeepTogether>true</KeepTogether>
+                          <Paragraphs>
+                            <Paragraph>
+                              <TextRuns>
+                                <TextRun>
+                                  <Value>Период</Value>
+                                  <Style />
+                                </TextRun>
+                              </TextRuns>
+                              <Style>
+                                <TextAlign>Center</TextAlign>
+                              </Style>
+                            </Paragraph>
+                          </Paragraphs>
+                          <Style>
+                            <Border>
+                              <Color>LightGrey</Color>
+                              <Style>Solid</Style>
+                            </Border>
+                            <PaddingLeft>2pt</PaddingLeft>
+                            <PaddingRight>2pt</PaddingRight>
+                            <PaddingTop>2pt</PaddingTop>
+                            <PaddingBottom>2pt</PaddingBottom>
+                          </Style>
+                        </Textbox>
+                      </CellContents>
+                    </TablixCell>
+                    <TablixCell>
+                      <CellContents>
+                        <Textbox Name="Textbox10">
+                          <rd:DefaultName>Textbox10</rd:DefaultName>
+                          <CanGrow>true</CanGrow>
+                          <KeepTogether>true</KeepTogether>
+                          <Paragraphs>
+                            <Paragraph>
+                              <TextRuns>
+                                <TextRun>
+                                  <Value>Численность на начало</Value>
+                                  <Style />
+                                </TextRun>
+                              </TextRuns>
+                              <Style>
+                                <TextAlign>Center</TextAlign>
+                              </Style>
+                            </Paragraph>
+                          </Paragraphs>
+                          <Style>
+                            <Border>
+                              <Color>LightGrey</Color>
+                              <Style>Solid</Style>
+                            </Border>
+                            <PaddingLeft>2pt</PaddingLeft>
+                            <PaddingRight>2pt</PaddingRight>
+                            <PaddingTop>2pt</PaddingTop>
+                            <PaddingBottom>2pt</PaddingBottom>
+                          </Style>
+                        </Textbox>
+                      </CellContents>
+                    </TablixCell>
+                    <TablixCell>
+                      <CellContents>
+                        <Textbox Name="Textbox12">
+                          <rd:DefaultName>Textbox12</rd:DefaultName>
+                          <CanGrow>true</CanGrow>
+                          <KeepTogether>true</KeepTogether>
+                          <Paragraphs>
+                            <Paragraph>
+                              <TextRuns>
+                                <TextRun>
+                                  <Value>Численность на конец</Value>
+                                  <Style />
+                                </TextRun>
+                              </TextRuns>
+                              <Style>
+                                <TextAlign>Center</TextAlign>
+                              </Style>
+                            </Paragraph>
+                          </Paragraphs>
+                          <Style>
+                            <Border>
+                              <Color>LightGrey</Color>
+                              <Style>Solid</Style>
+                            </Border>
+                            <PaddingLeft>2pt</PaddingLeft>
+                            <PaddingRight>2pt</PaddingRight>
+                            <PaddingTop>2pt</PaddingTop>
+                            <PaddingBottom>2pt</PaddingBottom>
+                          </Style>
+                        </Textbox>
+                      </CellContents>
+                    </TablixCell>
+                    <TablixCell>
+                      <CellContents>
+                        <Textbox Name="Textbox14">
+                          <rd:DefaultName>Textbox14</rd:DefaultName>
+                          <CanGrow>true</CanGrow>
+                          <KeepTogether>true</KeepTogether>
+                          <Paragraphs>
+                            <Paragraph>
+                              <TextRuns>
+                                <TextRun>
+                                  <Value>Средняя численность</Value>
+                                  <Style>
+                                    <FontFamily>Arial</FontFamily>
+                                  </Style>
+                                </TextRun>
+                              </TextRuns>
+                              <Style>
+                                <TextAlign>Center</TextAlign>
+                              </Style>
+                            </Paragraph>
+                          </Paragraphs>
+                          <Style>
+                            <Border>
+                              <Color>LightGrey</Color>
+                              <Style>Solid</Style>
+                            </Border>
+                            <PaddingLeft>2pt</PaddingLeft>
+                            <PaddingRight>2pt</PaddingRight>
+                            <PaddingTop>2pt</PaddingTop>
+                            <PaddingBottom>2pt</PaddingBottom>
+                          </Style>
+                        </Textbox>
+                      </CellContents>
+                    </TablixCell>
+                  </TablixCells>
+                </TablixRow>
+                <TablixRow>
+                  <Height>13.86417mm</Height>
+                  <TablixCells>
+                    <TablixCell>
+                      <CellContents>
+                        <Textbox Name="Период">
+                          <rd:DefaultName>Период</rd:DefaultName>
+                          <CanGrow>true</CanGrow>
+                          <KeepTogether>true</KeepTogether>
+                          <Paragraphs>
+                            <Paragraph>
+                              <TextRuns>
+                                <TextRun>
+                                  <Value>=Fields!Период.Value</Value>
+                                  <Style />
+                                </TextRun>
+                              </TextRuns>
+                              <Style>
+                                <TextAlign>Center</TextAlign>
+                              </Style>
+                            </Paragraph>
+                          </Paragraphs>
+                          <Style>
+                            <Border>
+                              <Color>LightGrey</Color>
+                              <Style>Solid</Style>
+                            </Border>
+                            <PaddingLeft>2pt</PaddingLeft>
+                            <PaddingRight>2pt</PaddingRight>
+                            <PaddingTop>2pt</PaddingTop>
+                            <PaddingBottom>2pt</PaddingBottom>
+                          </Style>
+                        </Textbox>
+                      </CellContents>
+                    </TablixCell>
+                    <TablixCell>
+                      <CellContents>
+                        <Textbox Name="Численность_на_начало">
+                          <rd:DefaultName>Численность_на_начало</rd:DefaultName>
+                          <CanGrow>true</CanGrow>
+                          <KeepTogether>true</KeepTogether>
+                          <Paragraphs>
+                            <Paragraph>
+                              <TextRuns>
+                                <TextRun>
+                                  <Value>=Fields!Численность_на_начало.Value</Value>
+                                  <Style />
+                                </TextRun>
+                              </TextRuns>
+                              <Style>
+                                <TextAlign>Center</TextAlign>
+                              </Style>
+                            </Paragraph>
+                          </Paragraphs>
+                          <Style>
+                            <Border>
+                              <Color>LightGrey</Color>
+                              <Style>Solid</Style>
+                            </Border>
+                            <PaddingLeft>2pt</PaddingLeft>
+                            <PaddingRight>2pt</PaddingRight>
+                            <PaddingTop>2pt</PaddingTop>
+                            <PaddingBottom>2pt</PaddingBottom>
+                          </Style>
+                        </Textbox>
+                      </CellContents>
+                    </TablixCell>
+                    <TablixCell>
+                      <CellContents>
+                        <Textbox Name="Численность_на_конец">
+                          <rd:DefaultName>Численность_на_конец</rd:DefaultName>
+                          <CanGrow>true</CanGrow>
+                          <KeepTogether>true</KeepTogether>
+                          <Paragraphs>
+                            <Paragraph>
+                              <TextRuns>
+                                <TextRun>
+                                  <Value>=Fields!Численность_на_конец.Value</Value>
+                                  <Style />
+                                </TextRun>
+                              </TextRuns>
+                              <Style>
+                                <TextAlign>Center</TextAlign>
+                              </Style>
+                            </Paragraph>
+                          </Paragraphs>
+                          <Style>
+                            <Border>
+                              <Color>LightGrey</Color>
+                              <Style>Solid</Style>
+                            </Border>
+                            <PaddingLeft>2pt</PaddingLeft>
+                            <PaddingRight>2pt</PaddingRight>
+                            <PaddingTop>2pt</PaddingTop>
+                            <PaddingBottom>2pt</PaddingBottom>
+                          </Style>
+                        </Textbox>
+                      </CellContents>
+                    </TablixCell>
+                    <TablixCell>
+                      <CellContents>
+                        <Textbox Name="Средняя_численность">
+                          <rd:DefaultName>Средняя_численность</rd:DefaultName>
+                          <CanGrow>true</CanGrow>
+                          <KeepTogether>true</KeepTogether>
+                          <Paragraphs>
+                            <Paragraph>
+                              <TextRuns>
+                                <TextRun>
+                                  <Value>=Fields!Средняя_численность.Value</Value>
+                                  <Style>
+                                    <FontFamily>Arial</FontFamily>
+                                  </Style>
+                                </TextRun>
+                              </TextRuns>
+                              <Style>
+                                <TextAlign>Center</TextAlign>
+                              </Style>
+                            </Paragraph>
+                          </Paragraphs>
+                          <Style>
+                            <Border>
+                              <Color>LightGrey</Color>
+                              <Style>Solid</Style>
+                            </Border>
+                            <PaddingLeft>2pt</PaddingLeft>
+                            <PaddingRight>2pt</PaddingRight>
+                            <PaddingTop>2pt</PaddingTop>
+                            <PaddingBottom>2pt</PaddingBottom>
+                          </Style>
+                        </Textbox>
+                      </CellContents>
+                    </TablixCell>
+                  </TablixCells>
+                </TablixRow>
+              </TablixRows>
+            </TablixBody>
+            <TablixColumnHierarchy>
+              <TablixMembers>
+                <TablixMember />
+                <TablixMember />
+                <TablixMember />
+                <TablixMember />
+              </TablixMembers>
+            </TablixColumnHierarchy>
+            <TablixRowHierarchy>
+              <TablixMembers>
+                <TablixMember>
+                  <KeepWithGroup>After</KeepWithGroup>
+                </TablixMember>
+                <TablixMember>
+                  <Group Name="Подробности" />
+                </TablixMember>
+              </TablixMembers>
+            </TablixRowHierarchy>
+            <DataSetName>ds_Turnover</DataSetName>
+            <Top>82.88867mm</Top>
+            <Left>7.747mm</Left>
+            <Height>27.72833mm</Height>
+            <Width>174.85998mm</Width>
+            <ZIndex>2</ZIndex>
+            <Style>
+              <Border>
+                <Style>None</Style>
+              </Border>
+            </Style>
+          </Tablix>
+        </ReportItems>
+        <Height>120.43833mm</Height>
+        <Style>
+          <Border>
+            <Style>None</Style>
+          </Border>
+        </Style>
+      </Body>
+      <Width>253.99998mm</Width>
+      <Page>
+        <PageFooter>
+          <Height>20.955mm</Height>
+          <PrintOnFirstPage>true</PrintOnFirstPage>
+          <PrintOnLastPage>true</PrintOnLastPage>
+          <Style>
+            <Border>
+              <Style>None</Style>
+            </Border>
+          </Style>
+        </PageFooter>
+        <PageHeight>29.7cm</PageHeight>
+        <PageWidth>21cm</PageWidth>
+        <LeftMargin>2cm</LeftMargin>
+        <RightMargin>2cm</RightMargin>
+        <TopMargin>2cm</TopMargin>
+        <BottomMargin>2cm</BottomMargin>
+        <ColumnSpacing>0.13cm</ColumnSpacing>
+        <Style />
+      </Page>
+    </ReportSection>
+  </ReportSections>
+  <ReportParameters>
+    <ReportParameter Name="Группировка">
+      <DataType>String</DataType>
+      <DefaultValue>
+        <Values>
+          <Value>Месяц</Value>
+        </Values>
+      </DefaultValue>
+      <Prompt>Группировка</Prompt>
+      <ValidValues>
+        <ParameterValues>
+          <ParameterValue>
+            <Value>Месяц</Value>
+            <Label>Месяц</Label>
+          </ParameterValue>
+          <ParameterValue>
+            <Value>Квартал</Value>
+            <Label>Квартал</Label>
+          </ParameterValue>
+        </ParameterValues>
+      </ValidValues>
+    </ReportParameter>
+    <ReportParameter Name="ДатаНачала">
+      <DataType>String</DataType>
+      <DefaultValue>
+        <Values>
+          <Value>=DateSerial(2025, 1, 1)</Value>
+        </Values>
+      </DefaultValue>
+      <Prompt>Дата Начала</Prompt>
+    </ReportParameter>
+    <ReportParameter Name="ДатаОкончания">
+      <DataType>String</DataType>
+      <DefaultValue>
+        <Values>
+          <Value>=Today()</Value>
+        </Values>
+      </DefaultValue>
+      <Prompt>Дата Окончания</Prompt>
+    </ReportParameter>
+    <ReportParameter Name="Разрез">
+      <DataType>String</DataType>
+      <DefaultValue>
+        <Values>
+          <Value>Организация</Value>
+        </Values>
+      </DefaultValue>
+      <Prompt>Разрез</Prompt>
+      <ValidValues>
+        <ParameterValues>
+          <ParameterValue>
+            <Value>Организация</Value>
+            <Label>Вся организация</Label>
+          </ParameterValue>
+          <ParameterValue>
+            <Value>Подразделение</Value>
+            <Label>По подразделениям</Label>
+          </ParameterValue>
+        </ParameterValues>
+      </ValidValues>
+    </ReportParameter>
+    <ReportParameter Name="Подразделение">
+      <DataType>String</DataType>
+      <DefaultValue>
+        <Values>
+          <Value>0</Value>
+        </Values>
+      </DefaultValue>
+      <Prompt>Подразделение</Prompt>
+      <ValidValues>
+        <ParameterValues>
+          <ParameterValue>
+            <Value>0</Value>
+            <Label>Все подразделения</Label>
+          </ParameterValue>
+          <ParameterValue>
+            <Value>1</Value>
+            <Label>Управление по персоналу</Label>
+          </ParameterValue>
+          <ParameterValue>
+            <Value>2</Value>
+            <Label>Производственно-техническое управление</Label>
+          </ParameterValue>
+          <ParameterValue>
+            <Value>3</Value>
+            <Label>Прокатный цех</Label>
+          </ParameterValue>
+          <ParameterValue>
+            <Value>4</Value>
+            <Label>Сталеплавильный цех</Label>
+          </ParameterValue>
+          <ParameterValue>
+            <Value>5</Value>
+            <Label>Энергетическая служба</Label>
+          </ParameterValue>
+          <ParameterValue>
+            <Value>6</Value>
+            <Label>Ремонтная служба</Label>
+          </ParameterValue>
+          <ParameterValue>
+            <Value>7</Value>
+            <Label>Отдел охраны труда</Label>
+          </ParameterValue>
+          <ParameterValue>
+            <Value>8</Value>
+            <Label>Отдел промышленной безопасности</Label>
+          </ParameterValue>
+          <ParameterValue>
+            <Value>9</Value>
+            <Label>Участок горячей прокатки</Label>
+          </ParameterValue>
+          <ParameterValue>
+            <Value>10</Value>
+            <Label>Участок электроснабжения</Label>
+          </ParameterValue>
+        </ParameterValues>
+      </ValidValues>
+    </ReportParameter>
+  </ReportParameters>
+  <ReportParametersLayout>
+    <GridLayoutDefinition>
+      <NumberOfColumns>4</NumberOfColumns>
+      <NumberOfRows>2</NumberOfRows>
+      <CellDefinitions>
+        <CellDefinition>
+          <ColumnIndex>0</ColumnIndex>
+          <RowIndex>0</RowIndex>
+          <ParameterName>Группировка</ParameterName>
+        </CellDefinition>
+        <CellDefinition>
+          <ColumnIndex>1</ColumnIndex>
+          <RowIndex>0</RowIndex>
+          <ParameterName>ДатаНачала</ParameterName>
+        </CellDefinition>
+        <CellDefinition>
+          <ColumnIndex>2</ColumnIndex>
+          <RowIndex>0</RowIndex>
+          <ParameterName>ДатаОкончания</ParameterName>
+        </CellDefinition>
+        <CellDefinition>
+          <ColumnIndex>3</ColumnIndex>
+          <RowIndex>0</RowIndex>
+          <ParameterName>Разрез</ParameterName>
+        </CellDefinition>
+        <CellDefinition>
+          <ColumnIndex>0</ColumnIndex>
+          <RowIndex>1</RowIndex>
+          <ParameterName>Подразделение</ParameterName>
+        </CellDefinition>
+      </CellDefinitions>
+    </GridLayoutDefinition>
+  </ReportParametersLayout>
+</Report>
